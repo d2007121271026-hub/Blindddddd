@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#000"><title>吃什麼，用聽的｜附近門市查詢</title>
+<style>
+:root{color-scheme:dark;--y:#ffeb00}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#000;color:var(--y);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif}body{min-height:100svh;display:grid;place-items:center;padding:12px}.app{width:min(100%,760px);min-height:min(920px,calc(100svh - 24px));display:flex;flex-direction:column;border:4px solid var(--y);border-radius:24px;overflow:auto}.hero{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px 18px;gap:14px}.brand{font-size:1.2rem;font-weight:850;letter-spacing:.1em}h1{font-size:clamp(2.8rem,12vw,6rem);line-height:1.05;margin:0;font-weight:950;letter-spacing:.05em}.prompt{font-size:clamp(1.1rem,4vw,1.8rem);font-weight:750;line-height:1.5;margin:0}.state{min-height:2em;font-size:1.1rem;font-weight:800;display:flex;gap:10px;align-items:center}.dot{width:13px;height:13px;border-radius:50%;background:var(--y);flex:none}.listening .dot{animation:pulse .8s infinite alternate}@keyframes pulse{to{opacity:.2;transform:scale(.65)}}.result{display:none;width:min(100%,580px);padding:16px;border:2px solid var(--y);border-radius:16px;text-align:left;background:#101010;font-size:1.12rem;line-height:1.7}.result.show{display:block}.result h2{margin:0 0 8px;font-size:1.2em}.result p{margin:4px 0}.route{display:inline-block;margin-top:8px;padding:12px 16px;border-radius:12px;background:var(--y);color:#000;font-weight:900}.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:min(100%,580px)}button{font:inherit;cursor:pointer}.action{min-height:58px;border:2px solid var(--y);border-radius:12px;background:#000;color:var(--y);font-weight:850;font-size:1.05rem;padding:10px}.main-button{width:min(100%,580px);min-height:82px;border:4px solid var(--y);border-radius:16px;background:var(--y);color:#000;font-weight:950;font-size:clamp(1.4rem,5vw,2rem)}button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible{outline:4px solid #fff;outline-offset:3px}.hint{max-width:38em;font-size:.9rem;line-height:1.5;margin:0;color:#fff39a}.manage{width:min(100%,580px);text-align:left;border-top:1px solid #6b6300;padding-top:10px}.manage summary{cursor:pointer;font-size:1rem;font-weight:800;padding:8px}.manage p{color:#fff39a;font-size:.9rem;line-height:1.55}.manage input{font-size:1rem;color:#fff;max-width:100%}.foot{border-top:2px solid #514a00;text-align:center;padding:12px;font-size:.82rem;line-height:1.5;color:#fff39a}@media(max-width:480px){body{padding:0}.app{min-height:100svh;border:0;border-radius:0}.hero{padding:18px 14px;gap:11px}}
+</style></head><body><main class="app"><section class="hero"><div class="brand">附近門市語音查詢</div><h1>吃什麼<br>用聽的</h1><p class="prompt" id="prompt">說出想吃的食物<br>我會找附近有賣的門市</p><div class="state" id="state" role="status" aria-live="assertive"><span class="dot" aria-hidden="true"></span><span>準備好了</span></div><section class="result" id="result" aria-live="polite" aria-label="附近門市搜尋結果"></section><button class="main-button" id="start" aria-label="開始語音查詢">開始查詢／再問一次</button><div class="actions"><button class="action" id="repeat">🔊 重聽結果</button><button class="action" id="demo">▶ 模擬測試</button></div><p class="hint">也可以點擊空白處開始。搜尋附近門市時，瀏覽器會詢問位置權限。</p>
+<details class="manage"><summary>管理門市商品表／匯入 CSV</summary><p>每一列代表「某門市的一項商品」。欄位：門市名稱、地址、緯度、經度、商品名稱、價格、有貨、貨架位置、關鍵字。匯入後會取代現有清單並保存在此瀏覽器。門市商品表不等於即時庫存，請定期更新。</p><label for="csvFile">選取門市商品 CSV：</label><br><input id="csvFile" type="file" accept=".csv,text/csv"><button class="action" id="template" type="button" style="margin-top:10px">下載 CSV 範本</button><p id="importStatus" role="status" aria-live="polite">目前使用內建示範資料。</p></details>
+</section><footer class="foot">需要允許位置存取。直線距離與方位為估算；實際步行路線請開啟 Google 地圖導航。商品及價格依匯入資料，非即時庫存。</footer></main>
+<script>
+// Shared location handling for search and navigation.
+window.walkLocation = (() => {
+  function explain(err) {
+    if (err?.detail) return err.detail;
+    if (err?.code === 1) return '位置權限遭拒。請在瀏覽器網站設定允許位置，並確認裝置的位置服務已開啟。';
+    if (err?.code === 2) return '目前無法取得位置。請移至空曠處，確認裝置的位置服務已開啟。';
+    if (err?.code === 3) return '定位逾時。請移至空曠處後重試。';
+    return '無法取得位置，請確認瀏覽器的位置設定。';
+  }
+  function problem() {
+    if (!window.isSecureContext) return {code:1,detail:'此頁面不是安全環境。請使用 HTTPS 網址開啟，或在本機使用 localhost。'};
+    if (!navigator.geolocation) return {code:2,detail:'此瀏覽器不支援定位，請改用支援位置服務的瀏覽器。'};
+    const policy=document.permissionsPolicy || document.featurePolicy;
+    if (policy && typeof policy.allowsFeature==='function' && !policy.allowsFeature('geolocation'))
+      return {code:1,detail:'此頁面的嵌入環境禁止定位。請直接在瀏覽器開啟網站，或請網站設定允許位置權限。'};
+    return null;
+  }
+  function get(success, failure, navigation=false) {
+    const issue=problem();
+    if(issue) { setTimeout(()=>failure(issue),0); return; }
+    // A recent coarse fix can get the user started; retry with GPS if unavailable.
+    function precise() {
+      navigator.geolocation.getCurrentPosition(pos=>{
+        if(navigation && pos.coords.accuracy>100) {
+          failure({code:2,detail:'定位精度不足以開始導航。請到空曠處，開啟精確位置後重試。'});
+        } else success(pos);
+      },failure,{enableHighAccuracy:true,timeout:25000,maximumAge:0});
+    }
+    navigator.geolocation.getCurrentPosition(pos=>{
+      if(navigation && pos.coords.accuracy>50) precise();
+      else success(pos);
+    },err=>{
+      if(err.code===1) { failure(err); return; }
+      precise();
+    },{enableHighAccuracy:false,timeout:12000,maximumAge:30000});
+  }
+  return {get,explain,problem};
+})();
+
+// A separate test lets the user check permissions before starting a route.
+(() => {
+  const actions=document.querySelector('.actions');
+  if(!actions) return;
+  const button=document.createElement('button');
+  button.className='action'; button.textContent='📍 測試定位'; button.type='button';
+  actions.append(button);
+  const status=document.createElement('p');
+  status.className='hint'; status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
+  actions.after(status);
+  function report(text) {
+    status.textContent=text;
+    if(window.speechSynthesis) {
+      speechSynthesis.cancel();
+      const u=new SpeechSynthesisUtterance(text); u.lang='zh-TW'; speechSynthesis.speak(u);
+    }
+  }
+  button.addEventListener('click',e=>{
+    e.stopPropagation(); button.disabled=true; status.textContent='正在測試定位，可能需要半分鐘。';
+    walkLocation.get(pos=>{
+      button.disabled=false;
+      report('定位成功，估計精度約 '+Math.round(pos.coords.accuracy)+' 公尺。'+
+        (pos.coords.accuracy>50?'導航可能需要開啟精確位置並移至空曠處。':'可以嘗試開始導航。'));
+    },err=>{button.disabled=false;report(walkLocation.explain(err));});
+  });
+})();
+
+</script>
+<script>
+
+(()=>{'use strict';const $=id=>document.getElementById(id),state=$('state'),prompt=$('prompt'),result=$('result'),storageKey='eat-listening-store-products-v2',SR=window.SpeechRecognition||window.webkitSpeechRecognition;let recognition=null,busy=false,lastResult=null,ignoreTapUntil=0,lastShake=0;
+const examples=[{store:'示範門市 A',address:'示範地址（請匯入真實門市）',lat:25.033,lon:121.565,name:'鮪魚飯糰',price:'38',shelf:'冷藏熟食櫃，飯糰區',category:'飯糰',keys:['飯糰','米飯','飯'],inStock:true},{store:'示範門市 B',address:'示範地址（請匯入真實門市）',lat:25.047,lon:121.517,name:'鮪魚飯糰',price:'40',shelf:'冷藏櫃中層',category:'飯糰',keys:['飯糰','米飯','飯'],inStock:true},{store:'示範門市 A',address:'示範地址（請匯入真實門市）',lat:25.033,lon:121.565,name:'CITY CAFÉ 中熱拿鐵',price:'65',shelf:'櫃檯咖啡區',category:'咖啡',keys:['咖啡','拿鐵'],inStock:true}];let items=examples;
+try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(Array.isArray(saved)&&saved.length)items=saved;$('importStatus').textContent=items===examples?'目前使用示範門市與商品（位置及價格僅供測試）。':'已載入上次匯入的 '+items.length+' 筆門市商品資料。'}catch(_){}
+function speak(t){if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='zh-TW';u.rate=.9;speechSynthesis.speak(u)}function setState(t,listen=false){state.classList.toggle('listening',listen);state.lastElementChild.textContent=t}function beep(){try{const C=window.AudioContext||window.webkitAudioContext,c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.setValueAtTime(.15,c.currentTime);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+.16);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.17);o.onended=()=>c.close()}catch(_){}}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function distance(a,b,c,d){const r=x=>x*Math.PI/180,R=6371,dl=r(c-a),dn=r(d-b),v=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2;return R*2*Math.atan2(Math.sqrt(v),Math.sqrt(1-v))}function bearing(a,b,c,d){const r=x=>x*Math.PI/180,y=Math.sin(r(d-b))*Math.cos(r(c)),x=Math.cos(r(a))*Math.sin(r(c))-Math.sin(r(a))*Math.cos(r(c))*Math.cos(r(d-b)),deg=(Math.atan2(y,x)*180/Math.PI+360)%360;return ['北方','東北方','東方','東南方','南方','西南方','西方','西北方'][Math.round(deg/45)%8]}
+function directionsURL(x){return 'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(x.lat+','+x.lon)+'&travelmode=walking'}function showNearby(found,origin,title){const m=found[0],dist=distance(origin.latitude,origin.longitude,m.lat,m.lon),dir=bearing(origin.latitude,origin.longitude,m.lat,m.lon),price=m.price?'新台幣 '+m.price+' 元':'價格未提供',place=m.address||m.store,shelf=m.shelf||'表單未提供貨架位置';lastResult={...m,speech:`最近有賣的門市是${m.store}，直線距離約${dist<1?Math.round(dist*1000)+'公尺':dist.toFixed(1)+'公里'}，在你的${dir}。${place}。${m.name}，${price}。${shelf}。`};result.innerHTML='<h2>'+esc(title)+'</h2><p><b>商品：</b>'+esc(m.name)+'</p><p><b>最近門市：</b>'+esc(m.store)+'</p><p><b>地址：</b>'+esc(place)+'</p><p><b>直線距離與方位（估算）：</b>約 '+(dist<1?Math.round(dist*1000)+' 公尺':dist.toFixed(1)+' 公里')+'，在你的'+esc(dir)+'</p><p><b>價格：</b>'+esc(price)+'</p><p><b>店內位置：</b>'+esc(shelf)+'</p><a class="route" href="'+directionsURL(m)+'" target="_blank" rel="noopener">開啟地圖步行導航</a>';result.classList.add('show');prompt.textContent='已找到最近的門市。可開啟地圖導航，或重聽語音結果。';setState('搜尋完成');busy=false;speak(lastResult.speech)}
+function searchNearby(text,origin){const q=text.toLowerCase(),matches=items.filter(x=>x.inStock!==false&&[x.name,x.category,...(x.keys||[])].some(k=>k&&q.includes(String(k).toLowerCase()))&&Number.isFinite(Number(x.lat))&&Number.isFinite(Number(x.lon)));if(!matches.length){busy=false;setState('附近清單沒有符合商品');prompt.textContent='請確認商品清單含有該商品與門市座標';speak('匯入的門市商品表中，沒有找到符合的商品和門市位置。');return}matches.sort((a,b)=>distance(origin.latitude,origin.longitude,a.lat,a.lon)-distance(origin.latitude,origin.longitude,b.lat,b.lon));showNearby(matches,origin,'最近有賣的門市')}
+function query(text){
+  setState('正在取得你的位置'); prompt.textContent='請允許位置存取，正在搜尋附近門市';
+  walkLocation.get(pos=>searchNearby(text,pos.coords),err=>{
+    busy=false; const msg=walkLocation.explain(err);
+    setState('定位失敗'); prompt.textContent=msg; speak(msg);
+  });
+}
+function start(){if(busy)return;busy=true;ignoreTapUntil=Date.now()+1000;beep();if(navigator.vibrate)navigator.vibrate([70,45,70]);result.classList.remove('show');prompt.textContent='請說出想吃的食物或飲料';setState('正在聆聽，請開始說話',true);if(!SR){busy=false;setState('此瀏覽器不支援語音辨識');speak('這個瀏覽器不支援語音辨識，請按模擬測試。');return}try{recognition=new SR();recognition.lang='zh-TW';recognition.continuous=false;recognition.interimResults=false;recognition.onresult=e=>query(e.results[0][0].transcript||'');recognition.onerror=e=>{busy=false;setState(e.error==='not-allowed'?'麥克風權限未開啟':'沒有聽清楚，請再試一次');speak(e.error==='not-allowed'?'請允許使用麥克風，再按開始查詢。':'抱歉，沒有聽清楚，請再試一次。')};recognition.onend=()=>{if(state.classList.contains('listening')){busy=false;setState('準備好了')}};recognition.start()}catch(_){busy=false;setState('無法啟動語音辨識')}}
+function parseCSV(text){text=text.replace(/^\uFEFF/,'');const rows=[];let row=[],cell='',quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){cell+='"';i++}else if(c==='"')quoted=false;else cell+=c}else if(c==='"')quoted=true;else if(c===','){row.push(cell.trim());cell=''}else if(c==='\n'){row.push(cell.trim());if(row.some(v=>v))rows.push(row);row=[];cell=''}else if(c!=='\r')cell+=c}row.push(cell.trim());if(row.some(v=>v))rows.push(row);if(rows.length<2)throw Error('CSV 沒有商品資料列。');const hs=rows.shift().map(h=>h.trim().toLowerCase()),idx=names=>hs.findIndex(h=>names.some(n=>h===n||h.includes(n)));const ix={store:idx(['門市名稱','商店名稱','店名','store']),address:idx(['地址','address']),lat:idx(['緯度','latitude','lat']),lon:idx(['經度','longitude','lon','lng']),name:idx(['商品名稱','品名','商品','product']),price:idx(['價格','售價','price']),shelf:idx(['貨架位置','店內位置','架位','shelf']),keys:idx(['關鍵字','別名','keywords']),stock:idx(['有貨','庫存','販售中','stock'])};for(const k of ['store','lat','lon','name'])if(ix[k]<0)throw Error('必須包含門市名稱、緯度、經度、商品名稱欄位。');const val=(r,k)=>ix[k]<0?'':(r[ix[k]]||'').trim();return rows.map(r=>{const s=val(r,'stock').toLowerCase(),inStock=!s||['有','是','有貨','販售中','true','1','yes','y'].includes(s);return{store:val(r,'store'),address:val(r,'address'),lat:Number(val(r,'lat')),lon:Number(val(r,'lon')),name:val(r,'name'),price:val(r,'price').replace(/[^0-9.]/g,''),shelf:val(r,'shelf'),keys:val(r,'keys').split(/[、;；|]/).map(x=>x.trim()).filter(Boolean),inStock}}).filter(x=>x.store&&x.name&&Number.isFinite(x.lat)&&Number.isFinite(x.lon))}
+$('csvFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const parsed=parseCSV(await f.text());if(!parsed.length)throw Error('沒有有效的門市商品資料。');items=parsed;localStorage.setItem(storageKey,JSON.stringify(items));$('importStatus').textContent=`匯入完成：${items.length} 筆門市商品；已儲存於此瀏覽器。`;setState('門市商品清單已更新');speak(`門市商品表匯入完成，共${items.length}筆。`)}catch(err){$('importStatus').textContent='匯入失敗：'+err.message;setState('商品表匯入失敗')}e.target.value=''});
+$('template').addEventListener('click',()=>{const csv='門市名稱,地址,緯度,經度,商品名稱,價格,有貨,貨架位置,關鍵字\n示例門市,台北市中正區示例路1號,25.0330,121.5654,鮪魚飯糰,38,有,冷藏熟食櫃飯糰區,飯糰|米飯\n';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));a.download='store-products-template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+$('start').addEventListener('click',e=>{e.stopPropagation();start();enableMotion()});$('repeat').addEventListener('click',e=>{e.stopPropagation();speak(lastResult?lastResult.speech:'目前沒有搜尋結果，請先開始查詢。')});$('demo').addEventListener('click',e=>{e.stopPropagation();const x=examples[0],o={latitude:25.0335,longitude:121.563};showNearby([x],o,'模擬測試結果')});document.addEventListener('click',e=>{if(Date.now()<ignoreTapUntil||e.target.closest('button,details,summary,input,label,a'))return;start()});
+function onMotion(e){const a=e.accelerationIncludingGravity;if(!a)return;const n=Math.abs(a.x||0)+Math.abs(a.y||0)+Math.abs(a.z||0),now=Date.now();if(n>34&&now-lastShake>1800&&!busy){lastShake=now;start()}}function enableMotion(){if(!window.DeviceMotionEvent)return;const req=DeviceMotionEvent.requestPermission;if(typeof req==='function')req.call(DeviceMotionEvent).then(v=>{if(v==='granted')addEventListener('devicemotion',onMotion)}).catch(()=>{});else addEventListener('devicemotion',onMotion)}
+addEventListener('load',()=>setTimeout(()=>speak('歡迎使用吃什麼，用聽的。按開始查詢並說出食物名稱，我會先詢問位置權限，再從匯入的門市商品表找最近有賣的店，播報價格、距離和方向。開啟地圖步行導航可查看路線。模擬測試使用示範門市資料。'),450));
+})();
+</script>
+<script>
+// Walking guidance. Route data is supplied by the public FOSSGIS OSRM service.
+(() => {
+  'use strict';
+  const result = document.getElementById('result');
+  const panel = document.createElement('section');
+  panel.className = 'result';
+  panel.setAttribute('aria-label', '步行語音導航');
+  panel.innerHTML = `<h2>步行語音導航</h2><p id="navInstruction" role="status" aria-live="polite"></p><p id="navProgress"></p><div class="actions"><button class="action" id="navRepeat">重聽指示</button><button class="action" id="navStop">停止導航</button></div><p class="hint">路線由 OpenStreetMap 資料提供。請留意現場路況及行人號誌。</p><p><a class="route" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 貢獻者</a> <a class="route" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">回報地圖問題</a></p>`;
+  result.after(panel);
+  const instruction = panel.querySelector('#navInstruction'), progress = panel.querySelector('#navProgress');
+  const start = document.createElement('button');
+  start.className = 'action'; start.textContent = '🔊 開始步行語音導航'; start.hidden = true;
+  result.after(start);
+  let watch = null, destination = null, route = null, request = null, session = 0, simulation = null;
+  let lastSpeech = '', announced = new Set(), offCount = 0, lastRequest = 0, active = false;
+  const rad = n => n * Math.PI / 180;
+  function metres(a, b) {
+    const h = Math.sin(rad(b[1]-a[1])/2)**2 + Math.cos(rad(a[1]))*Math.cos(rad(b[1]))*Math.sin(rad(b[0]-a[0])/2)**2;
+    return 12710000 * Math.atan2(Math.sqrt(Math.min(1,h)),Math.sqrt(Math.max(0,1-h)));
+  }
+  function say(t) {
+    lastSpeech = t; instruction.textContent = t;
+    if (!window.speechSynthesis) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(t); u.lang = 'zh-TW'; u.rate = .9; speechSynthesis.speak(u);
+  }
+  function format(d) { return d < 1000 ? Math.max(1,Math.round(d/10)*10)+' 公尺' : (d/1000).toFixed(1)+' 公里'; }
+  function maneuver(s) {
+    const m = s.maneuver || {}, road = s.name ? '，前往 '+s.name : '';
+    if (m.type === 'arrive') return '抵達目的地';
+    if (m.type === 'depart') return '出發，沿道路前進'+road;
+    if (m.type === 'roundabout' || m.type === 'rotary') return '進入圓環'+(m.exit ? '，由第 '+m.exit+' 個出口離開' : '')+road;
+    const dirs = {'left':'左轉','right':'右轉','slight left':'稍微向左','slight right':'稍微向右','sharp left':'急左轉','sharp right':'急右轉','uturn':'迴轉','straight':'直行'};
+    return (dirs[m.modifier] || '繼續前進')+road;
+  }
+  function prepare(steps) {
+    const points = [], cues = []; let total = 0;
+    for (const step of steps) {
+      const coords = step.geometry && step.geometry.coordinates;
+      if (!coords || !coords.length) continue;
+      if (points.length) {
+        total += metres(points[points.length-1].p, coords[0]);
+        points.push({p:coords[0], at:total});
+      }
+      cues.push({at:total, text:maneuver(step), type:step.maneuver.type});
+      for (const p of coords) {
+        if (points.length) total += metres(points[points.length-1].p,p);
+        points.push({p, at:total});
+      }
+    }
+    if (points.length < 2 || !cues.length) throw Error('路線資料不完整');
+    return {points,cues,total,along:0};
+  }
+  // Project GPS onto route segments using a local metric coordinate system.
+  function project(p, r) {
+    let best = {error:Infinity, at:0};
+    const scale = Math.cos(rad(p[1]));
+    for (let i=1;i<r.points.length;i++) {
+      const a=r.points[i-1], b=r.points[i];
+      if (b.at < r.along-25 || a.at > r.along+180) continue;
+      const x=(a.p[0]-p[0])*scale, y=a.p[1]-p[1], dx=(b.p[0]-a.p[0])*scale, dy=b.p[1]-a.p[1];
+      const den=dx*dx+dy*dy, t=den ? Math.max(0,Math.min(1,-(x*dx+y*dy)/den)) : 0;
+      const error=Math.hypot(x+t*dx,y+t*dy)*111195;
+      if (error < best.error) best={error,at:a.at+t*(b.at-a.at)};
+    }
+    return best;
+  }
+  async function loadRoute(p, token) {
+    if (request) request.abort();
+    const controller = new AbortController(); request = controller; lastRequest = Date.now();
+    const url = 'https://routing.openstreetmap.de/routed-foot/route/v1/driving/'+p.join(',')+';'+destination.join(',')+'?steps=true&geometries=geojson&overview=false';
+    const timer = setTimeout(() => controller.abort(),15000);
+    try {
+      const response = await fetch(url,{signal:controller.signal});
+      if (!response.ok) throw Error('路線服務暫時無法使用');
+      const data = await response.json();
+      if (data.code !== 'Ok' || !data.routes?.[0]?.legs?.[0]?.steps) throw Error('找不到步行路線');
+      if (token !== session) return false;
+      route = prepare(data.routes[0].legs[0].steps); announced.clear(); offCount=0;
+      return true;
+    } finally { clearTimeout(timer); if(request === controller) request=null; }
+  }
+  function stop(message='導航已停止', voice=true) {
+    session++; active=false;
+    if (simulation !== null) clearInterval(simulation);
+    simulation=null;
+    if (watch !== null) navigator.geolocation.clearWatch(watch);
+    watch=null; if(request) request.abort(); request=null; route=null;
+    panel.classList.remove('show'); start.disabled=false;
+    if (voice && window.speechSynthesis) { speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(message); u.lang='zh-TW'; speechSynthesis.speak(u); }
+  }
+  function simulate(token) {
+    const a=[121.563,25.0335], b=[121.565,25.0335], c=destination;
+    route=prepare([
+      {name:'模擬道路',maneuver:{type:'depart'},geometry:{coordinates:[a,b]}},
+      {maneuver:{type:'turn',modifier:'right'},geometry:{coordinates:[b,c]}},
+      {maneuver:{type:'arrive'},geometry:{coordinates:[c,c]}}
+    ]);
+    say('開始模擬導航。此路線僅供測試。沿模擬道路前進。');
+    let travelled=0;
+    const simulatedRoute=route;
+    simulation=setInterval(()=>{
+      if(!active || token!==session) return;
+      travelled=Math.min(simulatedRoute.total,travelled+12);
+      const pts=simulatedRoute.points;
+      let i=1;
+      while(i<pts.length-1 && pts[i].at<travelled) i++;
+      const left=pts[i-1], right=pts[i], f=right.at===left.at?1:(travelled-left.at)/(right.at-left.at);
+      const p=[left.p[0]+f*(right.p[0]-left.p[0]),left.p[1]+f*(right.p[1]-left.p[1])];
+      update({coords:{longitude:p[0],latitude:p[1],accuracy:5}},token);
+    },1000);
+  }
+  async function update(pos, token) {
+    if (!active || token !== session) return;
+    const c=pos.coords, p=[c.longitude,c.latitude];
+    if (c.accuracy > 50) { progress.textContent='定位精度不足，請移至空曠處。'; return; }
+    if (!route) return;
+    const match=project(p,route);
+    if (match.error > Math.max(35,c.accuracy*1.5)) {
+      offCount++; progress.textContent='可能已偏離路線。';
+      if (offCount >= 3 && !request && Date.now()-lastRequest > 30000) {
+        say('可能已偏離路線，正在重新規劃。');
+        try { await loadRoute(p,token); } catch (_) { if(token===session) { route=null; say('無法重新規劃，請使用 Google 地圖或重新開始導航。'); } }
+      }
+      return;
+    }
+    offCount=0; route.along=Math.max(route.along,match.at);
+    const remaining=Math.max(0,route.total-route.along);
+    progress.textContent='路線剩餘約 '+format(remaining);
+    if (metres(p,destination) < 20 && remaining < 30) { stop('已抵達目的地附近，請確認門市位置。',false); panel.classList.add('show'); instruction.textContent='已抵達目的地附近，請確認門市位置。'; if(window.speechSynthesis){speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(instruction.textContent);u.lang='zh-TW';speechSynthesis.speak(u);} return; }
+    const index=route.cues.findIndex(q=>q.at>route.along+5);
+    if(index<0) return;
+    const cue=route.cues[index], d=cue.at-route.along;
+    const text='約 '+format(d)+' 後，'+cue.text;
+    instruction.textContent=text;
+    const level=d<=15?2:d<=40?1:d<=90?0:-1;
+    if(level>=0) {
+      const key=index+':'+level;
+      if(!announced.has(key)) {
+        for(let i=0;i<=level;i++) announced.add(index+':'+i);
+        say(text);
+      }
+    }
+  }
+  start.addEventListener('click', async e => {
+    e.stopPropagation();
+    const link=result.querySelector('a.route'); if(!link) return;
+    const dest=new URL(link.href).searchParams.get('destination');
+    const demo=result.querySelector('h2')?.textContent.includes('模擬');
+    if(!dest) return;
+    stop('',false); const token=++session; destination=dest.split(',').map(Number);
+    if(destination.length!==2 || !destination.every(Number.isFinite)) return;
+    active=true; start.disabled=true; panel.classList.add('show'); say('正在取得位置與步行路線。'); progress.textContent='路線規劃中。';
+    if(demo) { simulate(token); return; }
+    window.walkLocation.get(async pos => {
+      if(token!==session) return;
+      try {
+        const p=[pos.coords.longitude,pos.coords.latitude];
+        if(!await loadRoute(p,token) || token!==session) return;
+        say('開始步行導航。'+route.cues[0].text+'。');
+        watch=navigator.geolocation.watchPosition(v=>update(v,token),err=>{
+          if(token===session) {
+            const message=window.walkLocation.explain(err);
+            progress.textContent=message;
+            if(err.code===1) { stop('',false); panel.classList.add('show'); say(message); }
+          }
+        },{enableHighAccuracy:true,maximumAge:2000,timeout:15000});
+      } catch (_) {
+        if(token===session) { stop('',false); panel.classList.add('show'); say('無法取得步行路線。請使用下方的 Google 地圖連結，或稍後重試。'); }
+      }
+    },err=>{if(token===session){stop('',false);panel.classList.add('show');say(window.walkLocation.explain(err));}},true);
+  });
+  panel.querySelector('#navStop').addEventListener('click',e=>{e.stopPropagation();stop();});
+  panel.querySelector('#navRepeat').addEventListener('click',e=>{e.stopPropagation();say(lastSpeech || '尚未開始導航。');});
+  // A new search result invalidates any previous route.
+  new MutationObserver(()=>{
+    stop('',false); panel.classList.remove('show');
+    start.hidden=!result.querySelector('a.route');
+  }).observe(result,{childList:true,subtree:true});
+  document.getElementById('start').addEventListener('click',()=>{if(active)stop('',false);});
+  document.getElementById('demo').addEventListener('click',()=>{if(active)stop('',false);});
+})();
+
+</script></body></html>
+
+
